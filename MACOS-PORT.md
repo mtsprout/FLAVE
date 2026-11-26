@@ -65,11 +65,12 @@ intact; that is a design intent, not a tested claim.
 Things the main version does that this one does not (or does differently in a
 way that matters).
 
-1. **Proxy generation.** Proxies are made with `hevc_nvenc` and `scale_cuda`;
-   there is no Mac equivalent. The Proxies and Proxy Default columns in the
-   Footage panel are hidden by default (header right-click turns them on).
-   Proxy files that already exist (for example from a Windows project) are
-   decoded through ffmpeg like any footage, if their paths resolve.
+1. **Proxies are made differently.** The main version uses `hevc_nvenc` and
+   `scale_cuda`. Here proxies are H.264 made with VideoToolbox (hardware decode and
+   encode), or x264 when that fails; see "Automatic proxies" below. The Proxies and
+   Proxy Default columns in the Footage panel are hidden by default (header
+   right-click turns them on). Proxy files from a Windows project are decoded
+   through ffmpeg like any footage, if their paths resolve.
 2. **Screen capture.** `flave_capture.py` (ddagrab, Win32 monitor calls,
    WASAPI loopback) is a standalone Windows tool; nothing in the app starts
    it. It does nothing on a Mac.
@@ -355,6 +356,49 @@ join correctly, but they were **not faster** than this Mac: a 2-minute 4K projec
 cross the uplink. Offloading pays off for keeping a Mac free, not for speed, unless the
 instance is much bigger than that. Many workers on one machine are started 0.4 s apart
 because sshd drops bursts of logins.
+
+## Automatic proxies
+
+`auto_proxy.py`. Importing a file only records its path (nothing is copied), so on a slow
+drive the viewer stalls on every seek. `footage_importer.import_footage` now calls
+`auto_proxy.schedule`, which returns at once; a background thread decides and works.
+
+- **Decision** (`decide`): video, at least 100 MB, short side at least 480 px, no 50% proxy
+  yet; the bitrate it needs is `size_bytes / duration` (already in the footage row); a
+  cold timed read of three spots in the file (F_NOCACHE, at most 3 s) gives the drive's
+  speed. A proxy is made when the drive reads less than 3 times the bitrate. The
+  filesystem type (`mount`: smbfs, nfs, afpfs, ...) is reported but the measurement
+  decides, so a slow USB disk is caught and fast network storage is left alone.
+- **Where it runs:** if the volume's server (from the mount source) is one of the Render
+  machines and ssh works, the proxy is made there with plain ssh + ffmpeg (no FLAVE code
+  needed on it) and copied back, or written straight onto the same share when the
+  Proxy Path is on it. Otherwise, and on any failure there, it is made here (one read of
+  the file). A Mac that serves the share must let ssh read external drives: Full Disk
+  Access for `/usr/libexec/sshd-keygen-wrapper`; without it the code says so and
+  reads the file here.
+- **The proxy:** 50% (`scaled_size`), H.264, GOP 15, bitrate about 0.1 bit per pixel and
+  frame (3 to 30 Mbit/s), written as `<name>.50.mp4.part.mp4` and renamed when complete.
+  A 40 s 4K clip took 4 s here and 21 s on the Intel iMac. A row goes in `Proxies`, the
+  footage default and its clips are set to 50%, and the open timelines reload.
+- **Settings:** Global Settings > "Make proxies automatically ..." (`auto_proxy`, on by
+  default); the Proxy Path is back in Project Settings; the Proxy Manager window's
+  Generate now works on the Mac with the same encoder.
+- **At project open** (`scan_project`, in a thread): footage with no 50% proxy is queued
+  unless its last check still stands. The project database keeps one row per footage in
+  an `AutoProxy` table (none / queued / done / failed, with the file's size and time;
+  undo ignores it). "None" is trusted for a day while the file is unchanged, "failed" for an
+  hour, "done" always; "queued" means interrupted, so the next open resumes it (from the
+  start: ffmpeg does not resume). Footage that clips use goes first. Half-written
+  `*.part.mp4` files older than two minutes in the proxy folder are deleted.
+- **Several at once:** a planner thread decides and chooses where each job runs; up to 4
+  workers encode. One job per machine and one per source drive (two reads of one slow drive
+  only slow each other down), at most 2 on this Mac. A remote that fails hands its job to
+  this Mac. The status bar shows one line for all of them ("Making 2 proxies: a 16%, b 28%
+  (1 waiting)"). Quitting or cancelling stops them all; `cancel_all` leaves them "queued".
+- **Not done:** an encode cannot resume where it stopped; the full 21.7 GB over Wi-Fi case
+  was measured (about 12 MB/s) but a whole proxy of it was not run; the proxy written
+  straight onto a share by the machine that serves it was not run (macOS blocked ssh from
+  reading the external drive there).
 
 ## Not verified
 

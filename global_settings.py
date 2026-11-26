@@ -225,6 +225,14 @@ class GlobalSettingsWindow(QMainWindow):
             machines_btn = QPushButton("Render machines...")
             machines_btn.clicked.connect(self._open_machines)
             layout.addWidget(machines_btn)
+            self.auto_proxy_check = QCheckBox(
+                "Make proxies automatically for media on slow or network drives")
+            self.auto_proxy_check.setToolTip(
+                "When a file is imported and its drive cannot read it fast enough to play, "
+                "a 50% proxy is made in the background (on the machine that holds the drive, "
+                "if it is one of the Render machines) and used while you edit. Final renders "
+                "use the original.")
+            layout.addWidget(self.auto_proxy_check)
 
         align_label = QLabel("Player controls alignment:")
         layout.addWidget(align_label)
@@ -281,6 +289,9 @@ class GlobalSettingsWindow(QMainWindow):
 
         dark = _get_global_setting("dark_mode", "0")
         self.dark_check.setChecked(dark == "1")
+        if hasattr(self, "auto_proxy_check"):
+            self.auto_proxy_check.setChecked(
+                (_get_global_setting("auto_proxy", "1") or "1") != "0")
 
         icon_w = _get_global_setting("FootageManager_IconMaxWidthPx", "64")
         self.icon_w_edit.setText(icon_w or "64")
@@ -324,6 +335,8 @@ class GlobalSettingsWindow(QMainWindow):
 
         dark = "1" if self.dark_check.isChecked() else "0"
         _set_global_setting("dark_mode", dark)
+        if hasattr(self, "auto_proxy_check"):
+            _set_global_setting("auto_proxy", "1" if self.auto_proxy_check.isChecked() else "0")
         _set_global_setting("Snap to Grid", "1" if self.grid_snap_check.isChecked() else "0")
         try:
             import ruler_grid, sequence_timeline

@@ -123,6 +123,23 @@ Three ways in:
    They are imported and placed in one step.
 
 Importing a file twice reuses the existing footage item instead of making a copy.
+Importing never copies the file: the project points at it where it is.
+
+**Slow drives get a proxy automatically.** When a file is imported, FLAVE times a short
+read of it. If the drive (a network share, Wi-Fi, a slow external disk) cannot read it as
+fast as the video needs to play, FLAVE makes a **50% proxy** (half the width and height,
+a much lower bitrate) in the background and your clips switch to it when it is ready.
+The status bar shows the progress. The proxy is only for editing and preview: **final
+renders use the original file.** The proxy goes in the project's **Proxy Path** (Settings
+> Project Settings; the project folder if you have not set one), so point that at a drive
+with room if your Mac's disk is small. If the machine that holds the drive is one of your
+**Render machines**, FLAVE asks that machine to make the proxy (it reads the file at the
+drive's own speed); otherwise it reads the file once over the slow link. Turn this off
+under Settings > Global Settings. When you open a project, FLAVE also checks the footage
+it has not looked at yet (or that was interrupted) and makes the proxies that are needed, a
+few at a time (one per drive or machine, two at most on this Mac). A proxy that was cut
+off by quitting starts over the next time you open the project. You can also make one by
+hand from the Footage panel (Proxies).
 
 In the Footage list:
 
@@ -541,8 +558,8 @@ heights, preview JPEG quality, preview frame limit, undo history length, and the
 distance in pixels. The defaults suit most people.
 
 **Settings > Project Settings** (this project only): Preview Size, and **Snap to Grid**
-(follow the global setting, always on, or off for this project). The proxy folder is
-hidden on the Mac, since proxy generation isn't available in this version.
+(follow the global setting, always on, or off for this project), and the **Proxy Path**
+(where proxies are written; see Importing footage).
 
 Where FLAVE keeps its settings: from source, in `globalsettings.db` in the code
 folder. In the packaged app, in `~/Library/Application Support/FLAVE for Mac`.
@@ -601,5 +618,5 @@ notarized. Right-click > Open once, or approve it under System Settings >
 Privacy & Security.
 
 **Something I need isn't here.** Check [MACOS-PORT.md](MACOS-PORT.md) for the
-list of features the Mac version lacks (proxy generation, screen capture, the
+list of features the Mac version lacks (screen capture, the
 screenshot button, full-screen player, and others).

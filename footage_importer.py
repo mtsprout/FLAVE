@@ -102,6 +102,14 @@ def import_footage(project_db, media_path):
         store_peaks_for_footage(project_db, new_id, media_path)
     except Exception:
         pass
+
+    # Media that is slow to read (network share, slow drive) gets a proxy in
+    # the background; auto_proxy decides, and does nothing when it is off
+    try:
+        import auto_proxy
+        auto_proxy.schedule(project_db, new_id)
+    except Exception:
+        pass
     return new_id
 
 

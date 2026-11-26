@@ -94,6 +94,11 @@ def _prune_proxies_for(project_db):
         prune_missing_proxies(project_db)
     except Exception as e:
         print("Proxy check failed: %s" % e)
+    try:                       # footage that needs a proxy and has none (background)
+        import auto_proxy
+        auto_proxy.scan_project(project_db)
+    except Exception as e:
+        print("Auto proxy scan failed: %s" % e)
 
 
 def _ensure_undo_db_for(project_db):
@@ -130,6 +135,11 @@ class ProjectManager(QMainWindow):
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
         self.status_bar.showMessage("Ready")
+        try:                       # progress of automatic proxies
+            import auto_proxy
+            auto_proxy.connect_status(lambda t: self.status_bar.showMessage(t, 8000))
+        except Exception as e:
+            print("auto proxy status not connected: %s" % e)
 
         self.current_project = None
         self.layout_memory_enabled = True  # default; later from settings

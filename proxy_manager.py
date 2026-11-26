@@ -688,16 +688,23 @@ def generate_video_proxy(db_path, footage_id, percentage, wait=None, mode="norma
         return False, "Could not read the source width and height (ffprobe)."
     w, h = scaled_size(size[0], size[1], percentage)
     source_fps = probe_rate_frames(src)[0] if mode != "normal" else None
-    ok, msg = nvenc_available(choose_encoder(w, h), w, h)
-    if not ok:
-        return False, msg
+    from cpu_compositor import use_cpu_backend
+    mac = use_cpu_backend()
+    if not mac:
+        ok, msg = nvenc_available(choose_encoder(w, h), w, h)
+        if not ok:
+            return False, msg
     proxy_dir = get_proxy_path(db_path)
     try:
         os.makedirs(proxy_dir, exist_ok=True)
     except Exception as e:
         return False, "Could not create ProxyPath %s: %s" % (proxy_dir, e)
     out = video_proxy_path(proxy_dir, src, percentage, mode)
-    cmd, fallback, note = plan_proxy_cmds(src, out, w, h, mode, source_fps)
+    if mac:
+        import auto_proxy
+        cmd, fallback, note = auto_proxy.plan_cmds(src, out, w, h)
+    else:
+        cmd, fallback, note = plan_proxy_cmds(src, out, w, h, mode, source_fps)
     t0 = time.perf_counter()
     if fallback is None:
         print("WORKER proxy: %s -> CPU decode + CPU scale (%s)"
@@ -717,6 +724,8 @@ def generate_video_proxy(db_path, footage_id, percentage, wait=None, mode="norma
         if _was_cancelled():
             return False, "cancelled"
         pat = is_gpu_failure(err) if fallback is not None else None
+        if mac and fallback is not None:
+            pat = "videotoolbox"          # any hardware failure: try x264
         if pat is None:
             return False, _ffmpeg_error_text(code, cmd, err)
         print("WORKER proxy: GPU attempt failed after %.1fs (exit %s, stderr '%s'); "
