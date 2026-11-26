@@ -18,3 +18,4 @@ Thumbs.db
 build/
 dist/
 upstream-reports/
+benchmarks/
