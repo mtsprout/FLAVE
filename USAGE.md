@@ -488,6 +488,7 @@ transport bar shows the marked span. The marks are saved with the sequence.
 | Output Size | The sequence size, or 1080p, 1440p or 4K UHD. Bitrate follows the size until you change it yourself. |
 | Range | **Entire sequence**, or **In to Out** (only when marks are set) |
 | Encoder | **Fast (hardware)** uses the Mac's video encoder (VideoToolbox). **High quality (CPU)** uses x264 or x265: slower, and generally better quality at a given bitrate. |
+| Render on | **This Mac** (several workers at once), or another Mac, or both. See [rendering on more than one worker](#rendering-on-more-than-one-worker). |
 | GOP, Target Mbps, Burst Mbps | Standard encoder tuning |
 | Fast start (YouTube) | Puts the index at the front of the file for streaming |
 | Audio | Mono or Stereo (stereo is the default) |
@@ -502,6 +503,27 @@ frames per second; with CPU x264 it was about 10. Your Mac will differ.
 Hardware encoding needs a reasonably large frame size. If it can't run at the
 chosen size, FLAVE shows a warning and uses the CPU encoder instead.
 
+### Rendering on more than one worker
+
+A render is cut into pieces that several workers render at once, then joined. On a
+Mac with many cores three workers render much faster than one. The workers run at low
+priority, so you can keep editing.
+
+- **This Mac** uses the number of workers set in **Machines...** (the button beside
+  **Render on**). With 1 worker, or a very short render, FLAVE renders in one process.
+- **Another Mac** can take part, or do the whole render so this Mac stays free:
+  choose **<name> only**. Add it in **Machines...** (name, host, user, the folder FLAVE is
+  in there, workers). It needs ssh that works without a password
+  (`ssh-copy-id user@host`), FLAVE with its Python environment in that folder and the
+  same version as this Mac (`git pull` there), and ffmpeg. **Test** checks all of that.
+- The first render that uses a Mac copies the media it does not already have to it, in
+  the background; that Mac joins the render once the copy is done (this one carries on
+  without it). Later renders reuse the copy.
+- If a machine fails or goes away, the others finish its pieces. **Cancel** stops
+  every worker on every Mac.
+- Hardware HEVC pieces from different kinds of Mac may not join; FLAVE checks, and leaves
+  such a Mac out with a warning. Use H.264, or High quality (CPU), to use it.
+
 ## 15. Settings
 
 **Settings > Global Settings** (applies to every project) opens as a dialog with the
@@ -511,6 +533,8 @@ everyday options up top:
 - Dark Mode (the theme follows it)
 - Snap to timeline grid (the default for every project; a project can override it)
 - Player controls alignment
+- **Render machines...**: workers on this Mac and other Macs for the
+  [split render](#rendering-on-more-than-one-worker)
 
 Click **Advanced** for the fine-tuning values: footage thumbnail size, playhead tick
 heights, preview JPEG quality, preview frame limit, undo history length, and the snap

@@ -673,6 +673,11 @@ def warn_missing_numpy():
 
 
 def main():
+    if "--render-worker" in sys.argv:
+        # a split-render worker of the packaged app (render_farm.py starts it
+        # this way): no windows, no project manager
+        import render_worker
+        sys.exit(render_worker.main(sys.argv[sys.argv.index("--render-worker") + 1:]))
     from version import APP_NAME as _name
     app_paths.set_mac_app_name(_name)       # before the application exists
     print_build()

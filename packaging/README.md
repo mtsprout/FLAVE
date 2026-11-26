@@ -27,3 +27,12 @@ ID, about 99 USD per year)
 3. Ship it in a .dmg.
 Related files: `FLAVE.spec` (bundle metadata: name, identifier
 io.github.mtsprout.flave-mac, version, icon), `assets/make_icon.py`.
+
+Apple Silicon and the split render
+- The build is for the architecture of the Python that runs `build_app.sh`:
+  an arm64 venv (Homebrew in `/opt/homebrew`) makes an arm64 app, an Intel one
+  an x86_64 app. Nothing else differs.
+- The app can act as a split-render worker for its own Mac:
+  `"FLAVE for Mac" --render-worker --package P --db D` (no window; this is
+  how `render_farm.py` starts it). Other Macs that take part in a render run
+  from source (a FLAVE folder with a `.venv`), not from the app.

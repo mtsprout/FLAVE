@@ -4,8 +4,9 @@ What differs from the main (Windows + NVIDIA) version of FLAVE: the feature
 gaps, the behaviour changes, the Mac-only additions and the gotchas. Read this
 before assuming the Mac version behaves like the original.
 
-Status: **0.2.0-alpha**. Developed and tested on one Mac (Intel Core
-i7-10700K, AMD Radeon Pro 5700, macOS 26). Nothing here was tested on
+Status: **0.2.0-alpha**. Developed and tested on an Intel iMac (Core
+i7-10700K, AMD Radeon Pro 5700, macOS 26) and an Apple Silicon Mac mini (M6,
+arm64, macOS 27; a native arm64 venv and `.app`). Nothing here was tested on
 Windows.
 
 - The code lives on the branch `macos-cpu-backend` of the fork
@@ -25,9 +26,10 @@ Windows.
 6. [Gotchas](#gotchas)
 7. [Project files](#project-files)
 8. [Performance](#performance)
-9. [Not verified](#not-verified)
-10. [Staying in step with the original](#staying-in-step-with-the-original)
-11. [Running, building, data locations](#running-building-data-locations)
+9. [Split render](#split-render)
+10. [Not verified](#not-verified)
+11. [Staying in step with the original](#staying-in-step-with-the-original)
+12. [Running, building, data locations](#running-building-data-locations)
 
 ## How the Mac version is selected
 
@@ -178,6 +180,10 @@ None of these exist in the original.
   (the original has a single resolution: the sequence's).
 - Render Output Size: composite at 1080p, 1440p or 4K UHD from a smaller
   sequence (positions, scales and text grow with it).
+- Split render (`render_farm.py`, `render_worker.py`, `render_farm_ui.py`): the
+  Render panel's **Render on** menu cuts a render into pieces that several
+  workers render at once, on this Mac and on other Macs over ssh
+  ([Split render](#split-render)).
 - A bigger, grabbable playhead handle.
 - An application icon, an About box, and a packaged `.app`.
 
@@ -263,6 +269,93 @@ ffmpeg for memory bandwidth). Faster would mean moving less data per frame
 (an ffmpeg-filter fast path for plain-cut timelines, or compositing several
 stretches at once), not a lower-level language.
 
+## Split render
+
+One render cut into pieces, rendered by several workers at once, joined without
+re-encoding. Two reasons: the compositor is one thread per render, so one render
+uses a fraction of a many-core Mac; and a second Mac that is otherwise idle can
+render part, or all, of it without slowing the Mac you edit on.
+
+**Render on** (Render panel, Mac only): **This Mac**, **This Mac + <machine>**,
+**<machine> only**, and the same for all machines when there are several. **Machines...**
+(also Settings > Global Settings > Render machines...) sets the number of workers on
+this Mac (default: cores / 4, at most 3; 1 means the old one-process render), whether
+workers run at low priority (default yes: `nice 10`, so editing stays responsive), and
+the other Macs (name, host, user, FLAVE folder, workers). A render shorter than about
+8 seconds, or with one worker and no machine, is not split.
+
+The process (`RenderFarm._render`):
+
+1. The app saves a render package (the timeline snapshot, which is plain data, and the
+   render settings) and starts mixing the audio.
+2. Each other Mac is checked: ssh without a password, a FLAVE folder with a `.venv`, the
+   same code (a hash of the `.py` files; a packaged app compares versions only). Media
+   that is not at the same path there is copied once to `~/.flave-farm/media` (rsync,
+   resumes, runs in the background, so the first render does not wait for it and the
+   machine joins a later render). The project database is copied (sqlite backup).
+3. Workers start (`render_worker.py`, one process each, a line protocol on stdin / stdout).
+   Each encodes a short probe clip; a machine whose clip does not join with this Mac's
+   and decode to identical frames is not used (see below).
+4. The range is cut into pieces of 4 to 12 seconds, about 3 per worker. Each worker
+   takes the next free piece and renders video only; a remote piece is copied back. When
+   no fresh piece is left, an idle worker renders a second copy of the slowest piece and
+   the first copy to finish wins, so a slow machine holding the last piece does not hold
+   up the render.
+5. The pieces are joined (`ffmpeg -f concat -c copy`) with the audio and captions, and
+   the frame count is checked.
+
+A failed worker hands its piece back; if every remote machine fails, this Mac
+finishes (a piece that fails three times ends the render with the reason). Cancel
+stops every process, on both Macs. Working files are removed from both. Remote machines
+run from source (code folder + `.venv`), not from the packaged app; this Mac can be either.
+
+Measured (Mac mini M6 12 cores 32 GB, iMac i7-10700K 8c/16t 64 GB; synthetic 2 minute
+project, 4K source, 1080p output, H.264 hardware encoder; `tools/make_test_project.py`):
+
+| Render | Time |
+|---|---|
+| This Mac, one process (the old way) | 35.5 s |
+| This Mac, 3 workers | 22.8 s |
+| This Mac + iMac | 22 to 28 s (the iMac is about 4 times slower here; it helps little on a short job) |
+| iMac only | 86 to 97 s, this Mac idle |
+
+Scaling of 4K renders on the M6 (the benchmark's mini render run N times at once): 1
+worker 28 fps, 2 workers 48, 3 workers 58, 6 workers 60 (HEVC hardware); x264 24, 37, 46,
+50. More than 3 workers gains little.
+
+Gotchas:
+
+- **Hardware HEVC does not mix across these two Macs.** The iMac's hardware HEVC encoder
+  writes different stream settings from the M6's; the joined file loses frames in Apple's
+  decoder. The probe catches it and the iMac is left out (with a warning). Hardware H.264
+  from the two Macs does join and decode identically (checked frame by frame with ffmpeg
+  and Apple's hardware decoder); so do x264 and x265. HEVC with **High quality (CPU)**
+  also mixes. Two Apple Silicon Macs were not tried.
+- Pieces from different machines are not bit-identical (different encoder, a little
+  rounding in the compositor): 44 dB PSNR between the same project rendered on each Mac.
+- The media copy is rsync over ssh: on Wi-Fi a large project takes a while the first time.
+  Media already at the same path on both Macs (a shared volume) is not copied.
+- The remote Mac must run the same code: `git pull` there after changing the code here.
+- Remote jobs live in `~/.flave-farm/jobs/` while they run; the media mirror
+  `~/.flave-farm/media` stays (delete it to reclaim the space).
+
+Tools: `tools/benchmark.py` times decode, compositing, encoding and a mini render
+(`--quick` for a shorter run; `compare A.json B.json` prints two machines side by side;
+results go to `benchmarks/`, which git ignores). `tools/make_test_project.py` builds a
+small generated project to render.
+
+Ubuntu workers (tried, not a goal): `tools/setup_workers.sh -i KEY.pem user@host ...` prepares
+Ubuntu 26.04 machines (`tools/prep_ubuntu_worker.sh`: ffmpeg, a Python venv, an idle
+shutdown guard) and copies the code; the machine is then added in Machines... like a Mac,
+and the Encoder must be **High quality (CPU)** (the Linux box has no VideoToolbox; per-machine
+encoder choice is not built). Tested on three EC2 instances (4, 4 and 48 vCPU): renders
+join correctly, but they were **not faster** than this Mac: a 2-minute 4K project took 28 s
+(x264) / 48 s (x265) on the M6 with 3 workers and 60 s / 65 s on the 48-vCPU instance
+(its CPUs were fully busy: per-core speed, not a bottleneck), and media first has to
+cross the uplink. Offloading pays off for keeping a Mac free, not for speed, unless the
+instance is much bigger than that. Many workers on one machine are started 0.4 s apart
+because sshd drops bursts of logins.
+
 ## Not verified
 
 - The CUDA path on this branch (nobody here has an NVIDIA machine).
@@ -275,6 +368,10 @@ stretches at once), not a lower-level language.
 - Multi-monitor layouts, Retina scaling of the player on external displays,
   live switching between light and dark appearance.
 - Very long projects and many-layer timelines.
+- Split render: a remote Mac on Wi-Fi, a remote
+  Apple Silicon Mac, a project whose media is on a shared volume, the packaged app as
+  a remote machine, and text clips at another Output Size. Tested with two Macs on a
+  wired network.
 - There is no automated test suite; checks were run headless (Qt offscreen)
   against small generated projects.
 
@@ -311,7 +408,10 @@ The original keeps changing; this port has to be merged forward regularly.
 
 - Run from source: `python project_manager.py` in a venv with
   `PySide6 numpy pillow` (and optionally `pyobjc-framework-Cocoa`), with
-  ffmpeg installed.
+  ffmpeg installed. Apple Silicon: use Homebrew under `/opt/homebrew`
+  (`brew install python@3.14 ffmpeg`) and a venv made with that Python; an
+  Intel Homebrew venv (`/usr/local`) does not run there. Nothing in the code
+  depends on the architecture.
 - Build the app: `packaging/build_app.sh` makes `dist/FLAVE for Mac.app`
   (about 155 MB, ad hoc signed). `packaging/README.md` covers Developer ID
   signing and notarization (not done).

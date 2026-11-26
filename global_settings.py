@@ -5,6 +5,7 @@
 
 import os
 import sqlite3
+import sys
 import threading
 from PySide6.QtWidgets import (
     QMainWindow, QLabel, QVBoxLayout, QWidget, QPushButton,
@@ -219,6 +220,12 @@ class GlobalSettingsWindow(QMainWindow):
         self.grid_snap_check = QCheckBox("Snap to timeline grid (every project, unless it overrides)")
         layout.addWidget(self.grid_snap_check)
 
+        # Split render: workers on this Mac, and other Macs over ssh
+        if sys.platform == "darwin":
+            machines_btn = QPushButton("Render machines...")
+            machines_btn.clicked.connect(self._open_machines)
+            layout.addWidget(machines_btn)
+
         align_label = QLabel("Player controls alignment:")
         layout.addWidget(align_label)
         self.align_combo = QComboBox()
@@ -297,6 +304,10 @@ class GlobalSettingsWindow(QMainWindow):
         align = _get_global_setting("playercontrols_alignment", "left")
         idx = self.align_combo.findData(align or "left")
         self.align_combo.setCurrentIndex(idx if idx >= 0 else 0)
+
+    def _open_machines(self):
+        from render_farm_ui import open_machines_dialog
+        open_machines_dialog(self)
 
     def _toggle_advanced(self, shown):
         self.advanced_btn.setArrowType(Qt.DownArrow if shown else Qt.RightArrow)

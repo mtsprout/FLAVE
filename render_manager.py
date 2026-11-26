@@ -331,6 +331,44 @@ def build_ffmpeg_cmd(out_path, width, height, fps, encoder, gop, target_mbps,
     return cmd
 
 
+def build_join_cmd(list_path, out_path, faststart, audio_wav=None, stereo=True,
+                   srt_path=None, language=None, hevc=False, ffmpeg="ffmpeg"):
+    # The split render's last step: the video segments named in list_path (an
+    # ffmpeg concat list) are copied as they are (no re-encode), with the
+    # audio (+ captions) added the way build_ffmpeg_cmd adds them
+    cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+           "-f", "concat", "-safe", "0", "-i", list_path]
+    idx = 1
+    a_idx = s_idx = None
+    if audio_wav:
+        cmd += ["-i", audio_wav]
+        a_idx = idx
+        idx += 1
+    if srt_path:
+        cmd += ["-f", "srt", "-i", srt_path]
+        s_idx = idx
+        idx += 1
+    cmd += ["-map", "0:v:0"]
+    if a_idx is not None:
+        cmd += ["-map", "%d:a:0" % a_idx]
+    if s_idx is not None:
+        cmd += ["-map", "%d:s:0" % s_idx]
+    cmd += ["-c:v", "copy"]
+    if hevc:
+        cmd += ["-tag:v", "hvc1"]
+    if a_idx is not None:
+        cmd += ["-c:a", "aac", "-b:a", AAC_STEREO if stereo else AAC_MONO,
+                "-ac", "2" if stereo else "1", "-ar", str(SAMPLE_RATE)]
+    if s_idx is not None:
+        cmd += ["-c:s", "mov_text"]
+        if language:
+            cmd += ["-metadata:s:s:0", "language=%s" % language]
+    if faststart:
+        cmd += ["-movflags", "+faststart"]
+    cmd += ["-f", "mp4", out_path]
+    return cmd
+
+
 def codec_encoders(codec):
     # (nvenc, fallback) for 'H.264' / 'H.265'; H.264 if unknown
     for name, nv, cpu in CODECS:
@@ -893,6 +931,7 @@ def _make_window_class():
         done = Signal(bool, str)
         warn = Signal(str)      # Encoder fallback warning
         progress = Signal(int, int)     # Frames done, total
+        status = Signal(str)            # Split render: what it is doing now
 
     class RenderManagerWindow(QMainWindow):
         def __init__(self, timeline):
@@ -906,6 +945,7 @@ def _make_window_class():
             self._bridge.done.connect(self._on_done, Qt.QueuedConnection)
             self._bridge.warn.connect(self._on_warn, Qt.QueuedConnection)
             self._bridge.progress.connect(self._on_progress, Qt.QueuedConnection)
+            self._bridge.status.connect(self._on_status, Qt.QueuedConnection)
             self._render_total = 0
             # [True] while this window holds the preview export
             # pause (set_export_pause); _unpause clears it exactly once
@@ -970,6 +1010,27 @@ def _make_window_class():
                     "several times quicker, slightly lower quality at the "
                     "same bitrate. High quality uses the CPU encoder (x264 / x265).")
                 form.addRow("Encoder", self.enc_combo)
+            # Where the render runs: this Mac (several workers at once), and
+            # other Macs over ssh (render_farm.py)
+            self.where_combo = QComboBox()
+            if use_cpu_backend():
+                where_row = QHBoxLayout()
+                where_row.addWidget(self.where_combo, 1)
+                machines_btn = QPushButton("Machines...")
+                machines_btn.clicked.connect(self._edit_machines)
+                where_row.addWidget(machines_btn)
+                self.where_combo.setToolTip(
+                    "The render is cut into pieces that several workers render at "
+                    "once, then joined. 'Only' on another Mac leaves this one free "
+                    "for editing. Machines... sets up the other Macs.")
+                form.addRow("Render on", where_row)
+                self._fill_where()
+
+                def remember(_i):
+                    from global_settings import _set_global_setting
+                    _set_global_setting(render_farm.SETTING_WHERE, self.where_combo.currentText())
+                import render_farm
+                self.where_combo.currentIndexChanged.connect(remember)
             self.gop_spin = QSpinBox()
             self.gop_spin.setRange(1, 10000)
             self.gop_spin.setValue(DEFAULT_GOP)
@@ -1237,6 +1298,11 @@ def _make_window_class():
                     pass
                 self._fail("Could not prepare the render: %s" % e)
                 return
+            plan = (self._farm_plan(total, tl.fps)
+                    if getattr(player, "cpu_backend", False) else None)
+            if plan is not None:
+                self._start_farm(player, params, snapshot, plan)
+                return
             gpu = (player if getattr(player, "cpu_backend", False)
                    else _RenderGpu(player))
             token = self._pause     # Released by done (or _fail)
@@ -1261,6 +1327,83 @@ def _make_window_class():
             self._set_busy(True, "Rendering %d frames to %s ..." % (total, params["out_path"]))
             self.job.start()
             self._pause = None      # Done owns the release now
+
+        def _fill_where(self):
+            # The Render on choices (this Mac, each machine, both), keeping the
+            # one chosen last
+            import render_farm
+            from global_settings import _get_global_setting
+            self._where = render_farm.where_choices()
+            want = self.where_combo.currentText() or _get_global_setting(
+                render_farm.SETTING_WHERE, "This Mac")
+            self.where_combo.blockSignals(True)
+            self.where_combo.clear()
+            for label, _local, _names in self._where:
+                self.where_combo.addItem(label)
+            i = self.where_combo.findText(want)
+            self.where_combo.setCurrentIndex(i if i >= 0 else 0)
+            self.where_combo.blockSignals(False)
+
+        def _edit_machines(self):
+            from render_farm_ui import open_machines_dialog
+            if open_machines_dialog(self):
+                self._fill_where()
+
+        def _farm_plan(self, total, fps):
+            # (workers here, [remote machines]) when this render should be split
+            # across workers, else None (the one-process render below)
+            if not self.where_combo.count():
+                return None
+            import render_farm
+            _label, use_local, names = self._where[max(0, self.where_combo.currentIndex())]
+            remotes = [r for r in render_farm.load_remotes()
+                       if r["enabled"] and r["name"] in names]
+            here = render_farm.local_workers() if use_local else 0
+            if not remotes and here <= 1:
+                return None
+            if use_local and total < 2 * int(round(float(fps) * render_farm.MIN_SEGMENT_SECONDS)):
+                return None                 # too short to be worth splitting
+            return here, remotes
+
+        def _start_farm(self, player, params, snapshot, plan):
+            # The render as pieces on several workers (render_farm.RenderFarm);
+            # the window handles it like a RenderJob (cancel, progress, done)
+            here, remotes = plan
+            token = self._pause
+            try:
+                player.close()          # the workers open their own compositors
+            except Exception:
+                pass
+            enc, warn = encoder_for(params["codec"], params["width"], params["height"],
+                                    params.get("ffmpeg", "ffmpeg"), prefer_hw=bool(params["hw"]))
+            params["encoder"] = enc
+            if warn:
+                self._bridge.warn.emit(warn)
+
+            def done(ok, msg):
+                self._unpause(token)
+                self._bridge.done.emit(bool(ok), str(msg))
+            import render_farm
+            farm = render_farm.RenderFarm(params, snapshot, here, remotes, done)
+            seen = set()
+
+            def warn_once(text):
+                if text not in seen:
+                    seen.add(text)
+                    self._bridge.warn.emit(text)
+            farm.on_warn = warn_once
+            farm.on_status = self._bridge.status.emit
+            farm.on_progress = self._bridge.progress.emit
+            self.job = farm
+            self._render_total = int(params["total_frames"])
+            self._set_busy(True, "Rendering %d frames to %s ..." % (
+                self._render_total, params["out_path"]))
+            farm.start()
+            self._pause = None
+
+        def _on_status(self, text):
+            if not self._closing and self.job is not None:
+                self.status.setText(text)
 
         def _bitrate_edited(self, _v):
             if not self._bitrate_auto:
