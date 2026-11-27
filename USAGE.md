@@ -466,7 +466,11 @@ FLAVE builds a preview of your sequence in the background so playback is smooth.
 When you change a clip, the frames it affects are marked out of date and rebuilt.
 
 - A small status line at the bottom right of the timeline shows progress.
-- **F5** (or Preview > Refresh) rebuilds anything out of date.
+- **F5** (or Preview > Refresh) rebuilds anything out of date. Pressing Play on a
+  sequence with out-of-date frames does the same first. A window shows the
+  progress and a **Time remaining** counter; it says "calculating..." for the
+  first few seconds, and the estimate follows the speed of the last minute or so.
+  The window blocks the other windows until it is done; Cancel (or Esc) stops it.
 - **Preview > Clear Video** and **Clear Audio** mark everything out of date so
   the next refresh rebuilds all of it. Use these if something looks stale.
 - **Project Settings > Preview Size** sets how large the preview frames are.

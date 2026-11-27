@@ -38,6 +38,9 @@ FAILED_RECHECK = 3600             # ... and before a failed one is tried again
 STALE_PART_SECONDS = 120          # a .part.mp4 this old belongs to an interrupted job
 REMOTE_TMP = ".flave-farm/proxy"  # under the remote home
 PART_SUFFIX = ".part.mp4"
+HW_TEST_SECONDS = 3               # video decoded to test hardware decode on a file
+HW_TEST_TIMEOUT = 20              # seconds the test may take (reading the file included)
+STALL_SECONDS = 60                # an encode with no progress this long is given up
 
 
 # ---------------------------------------------------------------- settings
@@ -206,21 +209,76 @@ def proxy_bitrate(w, h, fps):
     return int(min(30e6, max(3e6, w * h * float(fps or 30.0) * 0.1)))
 
 
-def plan_cmds(src, out, w, h, fps=None, duration=None):
-    # (first command, fallback command or None, note): hardware decode and
-    # encode where the machine has them (VideoToolbox), else x264. Progress
-    # goes to stdout (-progress). The same lists run here and over ssh.
+def hw_decode_ok(src, runner=None):
+    # Can the hardware decoder (VideoToolbox) decode this file? Decodes its
+    # first seconds and throws the pictures away. Hardware decode is fastest,
+    # but it fails on some streams (Apple's decoder answers "bad data" for
+    # every picture of some cameras' H.264) and ffmpeg then keeps running
+    # without producing anything, so a file is only decoded in hardware after
+    # it passed this. Any message at all from ffmpeg counts as a failure: the
+    # price is speed, never a wrong proxy. runner turns the command into the
+    # real argv (ssh to another machine); a machine without VideoToolbox
+    # fails at once.
+    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error",
+           "-hwaccel", "videotoolbox", "-t", str(HW_TEST_SECONDS), "-i", src,
+           "-map", "0:V:0", "-an", "-f", "null", "-"]
+    try:
+        p = subprocess.Popen(runner(cmd) if runner else cmd, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    except OSError:
+        return False
+    import select
+    deadline = time.monotonic() + HW_TEST_TIMEOUT
+    try:
+        # the first message is the answer: do not wait for the rest of the test
+        while time.monotonic() < deadline:
+            if select.select([p.stderr], [], [], 0.1)[0]:
+                if p.stderr.readline().strip():
+                    return False
+                if p.poll() is not None:
+                    break                   # closed with nothing said
+            elif p.poll() is not None:
+                break
+        else:
+            return False                    # too slow to tell: not trusted
+        return p.wait(timeout=5) == 0 and not p.stderr.read().strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    finally:
+        if p.poll() is None:
+            p.kill()
+        p.wait()
+        p.stderr.close()
+
+
+def plan_chain(src, out, w, h, fps=None, duration=None, hw_decode=True):
+    # The commands to try, best first. Progress goes to stdout (-progress). The
+    # same lists run here and over ssh.
+    #   hardware decode + hardware encode   (only if hw_decode: see hw_decode_ok)
+    #   software decode + hardware encode   (the decoder is what most often fails)
+    #   software decode + x264              (machines without VideoToolbox)
     vf = "scale=%d:%d,format=yuv420p" % (int(w), int(h))
     head = ["ffmpeg", "-y", "-hide_banner", "-nostdin", "-loglevel", "error",
             "-progress", "pipe:1", "-nostats"]
     body = ["-map", "0:V:0", "-an", "-sn", "-dn", "-vf", vf]
-    hw = (head + ["-hwaccel", "videotoolbox", "-i", src] + body +
-          ["-c:v", "h264_videotoolbox", "-b:v", str(proxy_bitrate(w, h, fps)),
-           "-g", "15", "-movflags", "+faststart", out])
-    sw = (head + ["-i", src] + body +
-          ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-g", "15",
-           "-movflags", "+faststart", out])
-    return hw, sw, ""
+    vt = ["-c:v", "h264_videotoolbox", "-b:v", str(proxy_bitrate(w, h, fps)),
+          "-g", "15", "-movflags", "+faststart", out]
+    x264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-g", "15",
+            "-movflags", "+faststart", out]
+    chain = []
+    if hw_decode:
+        chain.append(head + ["-hwaccel", "videotoolbox", "-i", src] + body + vt)
+    chain.append(head + ["-i", src] + body + vt)
+    chain.append(head + ["-i", src] + body + x264)
+    return chain
+
+
+def plan_cmds(src, out, w, h, fps=None, duration=None, runner=None):
+    # (first command, last-resort command, note) for callers that run one
+    # attempt and one retry (the Proxy Manager window): the best command for
+    # this file (hardware decode only if it passed hw_decode_ok) and x264.
+    chain = plan_chain(src, out, w, h, fps, duration, hw_decode_ok(src, runner))
+    return chain[0], chain[-1], ""
 
 
 class Cancelled(Exception):
@@ -229,7 +287,10 @@ class Cancelled(Exception):
 
 def _run_with_progress(cmd, total_seconds, on_progress, should_stop, runner=None):
     # runs cmd (a list; runner turns it into the real argv, e.g. over ssh).
-    # Returns (exit code, stderr text). on_progress(fraction 0..1).
+    # Returns (exit code, stderr text). on_progress(fraction 0..1). Gives up
+    # (exit code -1) when the encoded time has not advanced for STALL_SECONDS:
+    # ffmpeg reports progress twice a second, so silence means it is stuck (a
+    # decoder that fails on every picture, a share that stopped answering).
     argv = runner(cmd) if runner else cmd
     err = subprocess_tempfile()
     try:
@@ -239,7 +300,10 @@ def _run_with_progress(cmd, total_seconds, on_progress, should_stop, runner=None
         err.close()
         return None, str(e)
     _CURRENT.append(p)
+    stalled = False
     try:
+        best = 0.0
+        advanced = time.monotonic()
         for raw in iter(p.stdout.readline, b""):
             if should_stop():
                 p.terminate()
@@ -249,12 +313,26 @@ def _run_with_progress(cmd, total_seconds, on_progress, should_stop, runner=None
                 try:
                     secs = float(line.split("=", 1)[1]) / 1e6
                 except ValueError:
-                    continue
-                if total_seconds and on_progress:
-                    on_progress(max(0.0, min(1.0, secs / total_seconds)))
-        code = p.wait()
+                    secs = None                 # "N/A" until the first picture
+                if secs is not None and secs > best + 0.001:
+                    best = secs
+                    advanced = time.monotonic()
+                    if total_seconds and on_progress:
+                        on_progress(max(0.0, min(1.0, secs / total_seconds)))
+            if time.monotonic() - advanced > STALL_SECONDS:
+                stalled = True
+                p.terminate()
+                break
+        try:
+            code = p.wait(timeout=10) if stalled else p.wait()
+        except subprocess.TimeoutExpired:
+            p.kill()
+            code = p.wait()
         err.seek(0)
-        return code, err.read().decode("utf-8", "replace")
+        text = err.read().decode("utf-8", "replace")
+        if stalled:
+            return -1, "no progress for %d seconds\n%s" % (STALL_SECONDS, text[-600:])
+        return code, text
     finally:
         try:
             _CURRENT.remove(p)
@@ -286,14 +364,17 @@ atexit.register(_stop_all)
 def make_proxy_file(src, out, w, h, fps, duration, on_progress=None, should_stop=None,
                     runner=None, remote=None):
     # Encodes src to out through <out>.part.mp4 (the proxy only exists once it is
-    # complete). Hardware first, software when that fails. With remote (a Machines
+    # complete). The best way first (plan_chain), the next when it fails or makes
+    # no progress for STALL_SECONDS. With remote (a Machines
     # entry) and runner, the encode, the checks and the rename happen on that
     # machine. Returns (ok, message).
     should_stop = should_stop or (lambda: False)
     part = out[:-4] + PART_SUFFIX
-    first, second, _note = plan_cmds(src, part, w, h, fps, duration)
+    chain = plan_chain(src, part, w, h, fps, duration, hw_decode_ok(src, runner))
+    if should_stop():
+        return False, "cancelled"
     msgs = []
-    for cmd in (first, second):
+    for cmd in chain:
         code, err = _run_with_progress(cmd, duration, on_progress, should_stop, runner)
         if should_stop():
             _rm(part, remote)

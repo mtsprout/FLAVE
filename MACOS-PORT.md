@@ -380,6 +380,15 @@ drive the viewer stalls on every seek. `footage_importer.import_footage` now cal
   frame (3 to 30 Mbit/s), written as `<name>.50.mp4.part.mp4` and renamed when complete.
   A 40 s 4K clip took 4 s here and 21 s on the Intel iMac. A row goes in `Proxies`, the
   footage default and its clips are set to 50%, and the open timelines reload.
+- **When the hardware decoder cannot read a file.** Apple's decoder refuses some streams
+  (it answered "bad data" for every picture of one camera's 4K H.264), and ffmpeg then
+  keeps running for hours without writing anything. So each file first has its opening
+  seconds decoded in hardware (`hw_decode_ok`, under a second; the first message from
+  ffmpeg counts as a failure), and only a file that passes is decoded in hardware. The
+  order is hardware decode + hardware encode, software decode + hardware encode (4.5x
+  real time on that camera's 4K), software decode + x264. An encode whose time does not
+  advance for 60 seconds (`STALL_SECONDS`) is stopped and the next way is tried. ffmpeg
+  runs with `-loglevel error`, so this is the only place the failure shows.
 - **Settings:** Global Settings > "Make proxies automatically ..." (`auto_proxy`, on by
   default); the Proxy Path is back in Project Settings; the Proxy Manager window's
   Generate now works on the Mac with the same encoder.
