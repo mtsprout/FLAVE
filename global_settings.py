@@ -9,7 +9,8 @@ import sys
 import threading
 from PySide6.QtWidgets import (
     QMainWindow, QLabel, QVBoxLayout, QWidget, QPushButton,
-    QLineEdit, QCheckBox, QApplication, QComboBox, QToolButton, QFormLayout
+    QLineEdit, QCheckBox, QApplication, QComboBox, QToolButton, QFormLayout,
+    QHBoxLayout, QFileDialog
 )
 from PySide6.QtCore import Qt
 
@@ -204,12 +205,33 @@ class GlobalSettingsWindow(QMainWindow):
         central = QWidget()
         layout = QVBoxLayout(central)
 
-        folder_label = QLabel("Folder new and opened projects start in:")
+        # FLAVE for Mac: the projects folder (project_dirs); elsewhere the
+        # original "folder projects start in"
+        self._projects_root_row = sys.platform == "darwin"
+        if self._projects_root_row:
+            import project_dirs
+            folder_label = QLabel("Projects folder (each new project gets its own "
+                                  "folder inside it):")
+        else:
+            folder_label = QLabel("Folder new and opened projects start in:")
         layout.addWidget(folder_label)
 
         self.folder_edit = QLineEdit()
-        self.folder_edit.setPlaceholderText("C:\\Videos\\Projects")
-        layout.addWidget(self.folder_edit)
+        if self._projects_root_row:
+            self.folder_edit.setPlaceholderText(
+                project_dirs.tilde(project_dirs.default_root()))
+            self.folder_edit.setToolTip(
+                "Leave empty for the default. The folder is created when you make "
+                "a new project. Projects you already have stay where they are.")
+            row = QHBoxLayout()
+            row.addWidget(self.folder_edit)
+            browse = QPushButton("Choose...")
+            browse.clicked.connect(self._choose_projects_root)
+            row.addWidget(browse)
+            layout.addLayout(row)
+        else:
+            self.folder_edit.setPlaceholderText("C:\\Videos\\Projects")
+            layout.addWidget(self.folder_edit)
 
         self.dark_check = QCheckBox("Dark Mode")
         self.dark_check.stateChanged.connect(self._on_dark_changed)
@@ -284,7 +306,10 @@ class GlobalSettingsWindow(QMainWindow):
         self._load()
 
     def _load(self):
-        folder = _get_global_setting("last_project_folder", "")
+        if self._projects_root_row:
+            folder = _get_global_setting("projects_root", "")
+        else:
+            folder = _get_global_setting("last_project_folder", "")
         self.folder_edit.setText(folder or "")
 
         dark = _get_global_setting("dark_mode", "0")
@@ -316,6 +341,16 @@ class GlobalSettingsWindow(QMainWindow):
         idx = self.align_combo.findData(align or "left")
         self.align_combo.setCurrentIndex(idx if idx >= 0 else 0)
 
+    def _choose_projects_root(self):
+        import project_dirs
+        start = self.folder_edit.text().strip() or project_dirs.projects_root()
+        while start and not os.path.isdir(start):
+            start = os.path.dirname(start)
+        folder = QFileDialog.getExistingDirectory(
+            self, "Projects folder", start or os.path.expanduser("~"))
+        if folder:
+            self.folder_edit.setText(folder)
+
     def _open_machines(self):
         from render_farm_ui import open_machines_dialog
         open_machines_dialog(self)
@@ -331,7 +366,10 @@ class GlobalSettingsWindow(QMainWindow):
 
     def _apply(self):
         folder = self.folder_edit.text().strip()
-        _set_global_setting("last_project_folder", folder)
+        if self._projects_root_row:
+            _set_global_setting("projects_root", folder)
+        else:
+            _set_global_setting("last_project_folder", folder)
 
         dark = "1" if self.dark_check.isChecked() else "0"
         _set_global_setting("dark_mode", dark)

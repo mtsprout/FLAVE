@@ -135,6 +135,16 @@ class ProjectManager(QMainWindow):
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
         self.status_bar.showMessage("Ready")
+        # which build this is, and whether it is current (build_info.py)
+        self.build_label = QLabel("")
+        self.build_label.setToolTip("Which build this is. Help > About has the details.")
+        self.status_bar.addPermanentWidget(self.build_label)
+        from PySide6.QtCore import QTimer
+        self._build_timer = QTimer(self)
+        self._build_timer.setInterval(30000)
+        self._build_timer.timeout.connect(self._refresh_build_label)
+        self._build_timer.start()
+        self._refresh_build_label()
         try:                       # progress of automatic proxies
             import auto_proxy
             auto_proxy.connect_status(lambda t: self.status_bar.showMessage(t, 8000))
@@ -247,22 +257,77 @@ class ProjectManager(QMainWindow):
         self.footage_mgr_action.triggered.connect(self._open_footage_manager)
         self.windows_menu.addAction(self.footage_mgr_action)
 
-    def _about(self):
-        from version import APP_NAME, VERSION
-        build = ""
+        # Help: About also sits in the application menu (the File entry has
+        # the About role, which macOS moves there)
+        help_menu = menubar.addMenu("Help")
+        self.help_about_action = QAction("About FLAVE for Mac", self)
+        self.help_about_action.setMenuRole(QAction.NoRole)
+        self.help_about_action.triggered.connect(self._about)
+        help_menu.addAction(self.help_about_action)
+
+    def _refresh_build_label(self):
+        # "Build 19ef6ec+" in grey; orange with what to do when not current
         try:
-            with open(app_paths.resource("counter.txt")) as f:
-                build = "Build %d" % int(f.read().strip())
-        except (OSError, ValueError):
+            import build_info
+            st = build_info.status()
+            text = "Build %s" % build_info.short(st["info"])
+            if st["state"] == "restart":
+                text += " - newer build installed: quit and reopen"
+            elif st["state"] == "rebuild":
+                text += " - source has changed: rebuild"
+            colour = "#c25b00" if st["state"] in ("restart", "rebuild") else "gray"
+            self.build_label.setText(text)
+            self.build_label.setStyleSheet("color: %s; padding-right: 8px;%s" % (
+                colour, " font-weight: bold;" if colour != "gray" else ""))
+            self.build_label.setToolTip(st["message"] + "\nHelp > About has the details.")
+        except Exception as e:
+            self.build_label.setText("")
+            print("build info not shown: %s" % e)
+
+    def _about(self):
+        # Help > About FLAVE for Mac: the version and the build stamp (the same
+        # stamp as the status bar; build_info.py). A plain dialog window, so the
+        # red button, Esc, Return and Command-W all close it, as Mac users expect.
+        import html
+        import build_info
+        from version import APP_NAME, VERSION
+        from PySide6.QtGui import QKeySequence, QShortcut
+        from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout,
+                                       QVBoxLayout)
+        stamp = "Build %s" % build_info.short(build_info.status()["info"])
+        dlg = QDialog(self)
+        dlg.setWindowTitle("About " + APP_NAME)
+        dlg.setModal(True)
+        row = QHBoxLayout()
+        try:
+            pix = QApplication.windowIcon().pixmap(64, 64)
+            if not pix.isNull():
+                icon = QLabel()
+                icon.setPixmap(pix)
+                icon.setAlignment(Qt.AlignTop)
+                row.addWidget(icon)
+        except Exception:
             pass
-        QMessageBox.about(
-            self, "About " + APP_NAME,
+        text = QLabel(
             "<h3>%s</h3><p>Version %s<br>%s</p>"
             "<p>The macOS version of FLAVE (FilmLadd Video Editor): the same "
             "editor, running on the CPU and the Mac's video hardware instead "
             "of an NVIDIA GPU.</p>"
             "<p>Free to use, modify and share with attribution; the software "
-            "itself may not be sold. See LICENSE.</p>" % (APP_NAME, VERSION, build))
+            "itself may not be sold. See LICENSE.</p>"
+            % (html.escape(APP_NAME), html.escape(VERSION), html.escape(stamp)))
+        text.setTextFormat(Qt.RichText)
+        text.setWordWrap(True)
+        text.setMinimumWidth(360)
+        text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        row.addWidget(text, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok)
+        buttons.accepted.connect(dlg.accept)
+        lay = QVBoxLayout(dlg)
+        lay.addLayout(row)
+        lay.addWidget(buttons)
+        QShortcut(QKeySequence.Close, dlg, activated=dlg.close)      # Command-W
+        dlg.exec()
 
     def _add_workspace_menu_items(self):
         ws = self.workspace
@@ -328,37 +393,46 @@ class ProjectManager(QMainWindow):
             self._update_windows_menu()
 
     def _new_project(self):
-        # Folder browser, then a name prompt; creates
-        # <folder>/<name>.db. Cancel at either step changes nothing. An
-        # invalid name or an existing file shows why and asks again. The
-        # folder browser starts in the open project's folder, else
-        # last_project_folder. The current project is closed (Close Project
-        # routine) only once the new file is about to be created.
+        # CPU backend (FLAVE for Mac): asks for a name only; the project is
+        # created as <projects root>/<name>/<name>.db (project_dirs: by
+        # default ~/Documents/FLAVE Projects, made on first use). Elsewhere:
+        # folder browser, then a name prompt; creates <folder>/<name>.db.
+        # Cancel at either step changes nothing. An invalid name or an
+        # existing file shows why and asks again. The current project is
+        # closed (Close Project routine) only once the new file is about to
+        # be created.
         title = "New Project"
         if new_project is None:
             QMessageBox.warning(self, title, "new_project.py not found")
             return
         import project_dirs
-        start_dir = (os.path.dirname(self.current_project) if self.current_project
-                     else _get_global_setting("last_project_folder", ""))
-        if start_dir and project_dirs.enabled() and self.current_project:
-            start_dir = os.path.dirname(start_dir)      # beside the open project's folder
-        folder = QFileDialog.getExistingDirectory(
-            self, title + (": choose where to create the project folder"
-                           if project_dirs.enabled() else ": choose a folder"),
-            start_dir or "")
-        if not folder:
-            return
+        if project_dirs.enabled():
+            try:
+                folder = project_dirs.ensure_root()
+            except OSError as e:
+                QMessageBox.critical(
+                    self, title, "Could not create the projects folder\n%s\n\n%s\n\n"
+                    "Choose another one in Global Settings."
+                    % (project_dirs.projects_root(), e))
+                return
+            prompt = "Project name\n(created in %s):" % project_dirs.tilde(folder)
+        else:
+            start_dir = (os.path.dirname(self.current_project) if self.current_project
+                         else _get_global_setting("last_project_folder", ""))
+            folder = QFileDialog.getExistingDirectory(
+                self, title + ": choose a folder", start_dir or "")
+            if not folder:
+                return
+            prompt = "Project name:"
         name = ""
         while True:
-            name, ok = QInputDialog.getText(self, title, "Project name:",
+            name, ok = QInputDialog.getText(self, title, prompt,
                                             QLineEdit.Normal, name)
             if not ok:
                 return
             name = (name or "").strip()
             err = new_project.project_name_error(name)
             if not err:
-                import project_dirs
                 home, db_path = project_dirs.new_project_paths(folder, name)
                 if os.path.exists(db_path):
                     err = "That file already exists:\n%s" % db_path
@@ -369,15 +443,15 @@ class ProjectManager(QMainWindow):
             self._close_project()
         try:
             if project_dirs.enabled():
-                project_dirs.make_home(home)        # <folder>/<Name>/ + render/
+                project_dirs.make_home(home)        # <root>/<Name>/ + render/
             new_project.create_project_db(db_path)
         except Exception as e:
             QMessageBox.critical(self, title, f"Could not create project:\n{e}")
             return
         self._on_project_created(db_path)
         if project_dirs.enabled():
-            # the next New Project starts in the folder chosen here, not
-            # inside this project's own folder
+            # Open Project starts at the projects root, not inside this
+            # project's own folder
             _set_global_setting("last_project_folder", folder)
 
     def _on_project_created(self, db_path):
@@ -395,6 +469,10 @@ class ProjectManager(QMainWindow):
 
     def _open_project(self):
         start_dir = _get_global_setting("last_project_folder", "")
+        import project_dirs
+        if project_dirs.enabled() and not (start_dir and os.path.isdir(start_dir)):
+            root = project_dirs.projects_root()      # first run: where projects go
+            start_dir = root if os.path.isdir(root) else ""
         path, _ = QFileDialog.getOpenFileName(
             self, "Open Project", start_dir, "Project Database (*.db)"
         )
@@ -666,7 +744,13 @@ def print_build():
     try:
         with open(path, "r") as f:
             from version import APP_NAME, VERSION
-            print(f"{APP_NAME} {VERSION} BUILD {int(f.read().strip())}")
+            n = int(f.read().strip())
+        try:
+            import build_info
+            print(f"{APP_NAME} {VERSION} build {build_info.short(build_info.status()['info'])} "
+                  f"(upstream counter {n})")
+        except Exception:
+            print(f"{APP_NAME} {VERSION} BUILD {n}")
     except FileNotFoundError:
         print("BUILD missing")
 

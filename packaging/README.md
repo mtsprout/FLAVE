@@ -4,6 +4,11 @@
 PyInstaller, signed ad hoc). Run it from the project folder with the venv
 set up (`pip install PySide6 numpy pillow pyinstaller pyobjc-framework-Cocoa`).
 
+`build_app.sh` first runs `build_info.write()`, which records the commit, branch, time,
+uncommitted files and a fingerprint of the `.py` sources in `build_info.json` (git-ignored)
+and bundles it. The status-bar stamp and Help > About (`build_info.py`) read it: the stamp turns orange when a
+newer build is installed over the running one, or when the source has changed since the build.
+
 What the app does differently from `python project_manager.py`
 - Settings (`globalsettings.db`) and the Whisper model cache live in
   `~/Library/Application Support/FLAVE for Mac/` (code inside a signed app is

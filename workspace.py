@@ -313,6 +313,10 @@ class Workspace(object):
         # Motion: slide / pop / zoom / shake presets (motion.py)
         from motion import add_motion_items, ask_motion_options
         self.motion_menu = QMenu("Motion", pm)
+        # Pan and Zoom: a static zoom / shift of the selected clips (clip_view.py)
+        self.pan_zoom_action = self.motion_menu.addAction("Pan and Zoom...")
+        self.pan_zoom_action.triggered.connect(self._pan_zoom)
+        self.motion_menu.addSeparator()
         self._motion_actions = add_motion_items(self.motion_menu)
         for act, preset in self._motion_actions.items():
             act.triggered.connect(lambda checked=False, p=preset: self._apply_motion(p))
@@ -424,6 +428,16 @@ class Workspace(object):
         except Exception as e:
             self.pm.status_bar.showMessage("Reveal failed: %s" % e, 6000)
 
+    def _pan_zoom(self):
+        tl = self._front_timeline()
+        if tl is None:
+            return
+        from clip_view import edit_pan_zoom
+        try:
+            edit_pan_zoom(tl)
+        except Exception as e:
+            self.pm.status_bar.showMessage("Pan and Zoom failed: %s" % e, 6000)
+
     def _apply_motion(self, preset):
         tl = self._front_timeline()
         if tl is None:
@@ -481,6 +495,7 @@ class Workspace(object):
             act.setEnabled(tl is not None)
         for act in self._motion_actions:
             act.setEnabled(tl is not None)
+        self.pan_zoom_action.setEnabled(tl is not None)
         for act in self._text_actions:
             act.setEnabled(tl is not None)
         for act in self._effect_actions:

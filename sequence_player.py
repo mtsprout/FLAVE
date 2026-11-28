@@ -684,7 +684,8 @@ def timeline_snapshot(tl, use_proxies=True, render_deint=False):
                 crop_xy_x_clips, crop_xy_y_clips) + tuple(crop_edge_clips) + (
                 clip_speeds, text_styles) + tuple(chroma_clips) + (
                     dict(getattr(tl, "_clip_fits", None) or {}),
-                    blur_clips, shadow_clips)
+                    blur_clips, shadow_clips,
+                    dict(getattr(tl, "_clip_views", None) or {}))
 
 
 def _chroma_key_rows(chroma):
@@ -884,6 +885,7 @@ class SequencePlayer(QWindow):
             self._on_close()
         elif event.type() == QEvent.Leave and self._text_ui(False):
             self._text_ui().leave()
+            self._pan_ui().leave()
         return super().event(event)
 
     def _text_ui(self, make=True):
@@ -893,6 +895,14 @@ class SequencePlayer(QWindow):
         if ui is None and make:
             from player_text_edit import PlayerTextEdit
             ui = self._text_edit_ui = PlayerTextEdit(self)
+        return ui
+
+    def _pan_ui(self):
+        # On-player pan of the selected video / image clip (player_pan)
+        ui = getattr(self, "_pan_edit_ui", None)
+        if ui is None:
+            from player_pan import PlayerPan
+            ui = self._pan_edit_ui = PlayerPan(self)
         return ui
 
     def mousePressEvent(self, event):
@@ -907,11 +917,18 @@ class SequencePlayer(QWindow):
         if event.button() == Qt.LeftButton and self._text_ui().press(event.position()):
             event.accept()
             return
+        # Left press on the picture grabs the selected clip's picture (pan)
+        if event.button() == Qt.LeftButton and self._pan_ui().press(event.position()):
+            event.accept()
+            return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
-        # Hover outline / text drag
+        # Hover outline / text drag, then the picture pan
         if self._text_ui().move(event.position()):
+            event.accept()
+            return
+        if self._pan_ui().move(event.position()):
             event.accept()
             return
         super().mouseMoveEvent(event)
@@ -920,7 +937,17 @@ class SequencePlayer(QWindow):
         if event.button() == Qt.LeftButton and self._text_ui().release(event.position()):
             event.accept()
             return
+        if event.button() == Qt.LeftButton and self._pan_ui().release(event.position()):
+            event.accept()
+            return
         super().mouseReleaseEvent(event)
+
+    def wheelEvent(self, event):
+        # Scroll / two-finger drag over the picture zooms the selected clip
+        if self._pan_ui().wheel(event):
+            event.accept()
+            return
+        super().wheelEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         # Double-click on the selected text clip's box edits it
@@ -1249,6 +1276,10 @@ class SequencePlayer(QWindow):
         # Blur / drop shadow (snapshot[35], [36]): layer items [19], [20]
         blur_clips = snapshot[35] if len(snapshot) > 35 else []
         shadow_clips = snapshot[36] if len(snapshot) > 36 else []
+        # Pan and zoom by clip id (snapshot[37], clip_view.py): zoom scales
+        # the base scale, pan adds to the position offsets
+        views = snapshot[37] if len(snapshot) > 37 else {}
+        from clip_view import layer_scale_and_pan
         from keyframe import color_value_for_link
         from keyframe import crop_offset_for_link
         from keyframe import opacity_for_link
@@ -1294,11 +1325,14 @@ class SequencePlayer(QWindow):
                             fps_conform.get(clip[1]), ratio, pframes)
                     link_id = clip[8] if len(clip) > 8 else None
                     fit = fits.get(clip[0])
+                    view = views.get(clip[0])
+                    base, pan_dx, pan_dy = layer_scale_and_pan(
+                        view, fit, self.seq_w, self.seq_h)
                     scale = scale_percent_for_link(
                         scale_clips, link_id, frame, clip_order,
-                        base_scale=fit or 100.0)
-                    if scale is None and fit:
-                        scale = fit
+                        base_scale=base)
+                    if scale is None and base != 100.0:
+                        scale = base
                     pos_dx = position_x_offset(
                         pos_x_clips, link_id, frame, clip_order, self.seq_w)
                     pos_dy = position_y_offset(
@@ -1309,6 +1343,9 @@ class SequencePlayer(QWindow):
                     if move is not None:
                         pos_dx = (pos_dx or 0.0) + move[0]
                         pos_dy = (pos_dy or 0.0) + move[1]
+                    if pan_dx or pan_dy:
+                        pos_dx = (pos_dx or 0.0) + pan_dx
+                        pos_dy = (pos_dy or 0.0) + pan_dy
                     opacity = opacity_for_link(
                         opacity_clips, link_id, frame, clip_order)
                     crop_x = crop_offset_for_link(
@@ -1946,6 +1983,8 @@ class SequencePlayer(QWindow):
             return
         if not self.ready:
             return
+        if getattr(self, "_live_hold", False):
+            return              # a pan drag draws the picture itself (player_pan)
         frame = int(self.timeline.current_frame)
         if not force and frame == self.shown_frame and self._waiting is None:
             return

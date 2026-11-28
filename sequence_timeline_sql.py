@@ -320,6 +320,9 @@ def refresh(self):
         # Fit scale (clip_fit.py) by clip id, for the player snapshot
         from clip_fit import load_clip_fits
         self._clip_fits = load_clip_fits(conn, self.sequence_id)
+        # Pan and zoom (clip_view.py) by clip id, same use
+        from clip_view import load_clip_views
+        self._clip_views = load_clip_views(conn, self.sequence_id)
         # Frame rate conform by footage id, for the clip icons
         # (sequence_timeline_video.icon_source_frame)
         from sequence_player import load_fps_conform
@@ -1029,6 +1032,8 @@ def slice_members_db(self, cur, members, split_frame, linked):
         copy_speed(cur, "clips", c[0], right_ids[-1])
         from clip_fit import copy_fit
         copy_fit(cur, c[0], right_ids[-1])
+        from clip_view import copy_view
+        copy_view(cur, c[0], right_ids[-1])
         # Right piece keeps the clip gain and proxy percent
         cur.execute(
             "UPDATE clips SET gain_db = (SELECT gain_db FROM clips WHERE id = ?) "

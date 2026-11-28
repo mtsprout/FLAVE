@@ -330,7 +330,12 @@ class NewProjectWindow(QMainWindow):
                 speed_percent INTEGER NOT NULL DEFAULT 100,
                 -- Fit scale percent of an oversized footage drop
                 -- (clip_fit.py); NULL = base scale 100
-                fit_percent REAL
+                fit_percent REAL,
+                -- Pan and zoom of a video / image clip (clip_view.py);
+                -- NULL = none. Pan is a percent of the frame size.
+                zoom_percent REAL,
+                pan_x_percent REAL,
+                pan_y_percent REAL
             )
         """)
 

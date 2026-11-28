@@ -636,6 +636,36 @@ def _make_state():
 
 _S = _make_state()
 
+_AWAKE = {"proc": None}
+
+
+def _keep_awake(on):
+    # While proxies are being made the Mac must not go to sleep: a sleep stops
+    # the encode and the network drive it reads is let go (an encode that was
+    # 75% done ended that way). -i holds off idle sleep, but not the
+    # "Maintenance Sleep" that ends a dark wake (a Mac that slept while nobody
+    # was there wakes now and then, and is put back to sleep): -s (on AC power,
+    # which is where a long encode runs) does. The display may still sleep.
+    # -w makes it end when this app does. Lock held.
+    if sys.platform != "darwin":
+        return
+    p = _AWAKE["proc"]
+    if on:
+        if p is None or p.poll() is not None:
+            try:
+                _AWAKE["proc"] = subprocess.Popen(
+                    ["/usr/bin/caffeinate", "-i", "-s", "-w", str(os.getpid())],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL)
+            except OSError:
+                _AWAKE["proc"] = None
+    elif p is not None:
+        _AWAKE["proc"] = None
+        try:
+            p.terminate()
+        except OSError:
+            pass
+
 
 def _bridge():
     # a QObject living in the GUI thread: its signals carry messages and the
@@ -889,6 +919,7 @@ def _runner():
             _S["next_id"] += 1
             jid = _S["next_id"]
             _S["jobs"][jid] = {"name": plan["name"], "where": "", "frac": 0.0}
+            _keep_awake(True)
             took_local, took_key = plan["remote"] is None, plan["key"]
         again = False
         try:
@@ -900,6 +931,8 @@ def _runner():
         finally:
             with _S["cond"]:
                 _S["jobs"].pop(jid, None)
+                if not _S["jobs"]:
+                    _keep_awake(False)
                 _S["busy"].discard(took_key)
                 if took_local:
                     _S["local_active"] -= 1

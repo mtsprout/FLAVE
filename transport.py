@@ -9,7 +9,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (QColor, QFont, QKeySequence, QPainter, QPainterPath,
                            QShortcut)
 from PySide6.QtWidgets import (QAbstractButton, QComboBox, QHBoxLayout, QLabel,
-                               QSizePolicy, QWidget)
+                               QPushButton, QSizePolicy, QWidget)
 
 import theme
 
@@ -24,7 +24,7 @@ def timecode(frame, fps):
 
 
 class IconButton(QAbstractButton):
-    # kind: home, prev, play, pause, next, end
+    # kind: home, prev, play, pause, next, end, minus, plus
 
     def __init__(self, kind, tip, parent=None):
         super().__init__(parent)
@@ -33,7 +33,7 @@ class IconButton(QAbstractButton):
         self.setFocusPolicy(Qt.NoFocus)         # keys stay with the timeline
         self.setCursor(Qt.ArrowCursor)
         big = kind in ("play", "pause")
-        self.setFixedSize(40 if big else 32, 32)
+        self.setFixedSize(40 if big else (26 if kind in ("minus", "plus") else 32), 32)
         self._hover = False
 
     def set_kind(self, kind):
@@ -87,6 +87,10 @@ class IconButton(QAbstractButton):
             tri(cx + 7, 6.5, right=False)
             if k == "home":
                 tri(cx + 1, 6.5, right=False)
+        elif k in ("minus", "plus"):
+            p.drawRoundedRect(QRectF(cx - 6, cy - 1.2, 12, 2.4), 1, 1)
+            if k == "plus":
+                p.drawRoundedRect(QRectF(cx - 1.2, cy - 6, 2.4, 12), 1, 1)
         elif k in ("next", "end"):
             bar = QRectF(cx + 5.6, cy - 6.5, 2.4, 13)
             p.drawRoundedRect(bar, 1, 1)
@@ -194,6 +198,36 @@ class TransportBar(QWidget):
         self.size_combo.activated.connect(self._size_chosen)
         lay.addWidget(size_lbl)
         lay.addWidget(self.size_combo)
+        # Zoom of the selected clip's picture (clip_view.py): - / + (hold to
+        # repeat) and Reset; the pan is a drag on the picture (player_pan.py)
+        lay.addSpacing(24)
+        zoom_lbl = QLabel("Zoom")
+        zoom_lbl.setStyleSheet("color: gray; font-size: 11px;")
+        self.zoom_out = IconButton("minus", "Zoom the selected clip's picture out")
+        self.zoom_in = IconButton("plus", "Zoom the selected clip's picture in "
+                                          "(drag the picture to move it)")
+        self.zoom_label = QLabel("")
+        self.zoom_label.setFixedWidth(48)
+        self.zoom_label.setAlignment(Qt.AlignCenter)
+        self.zoom_label.setToolTip("Zoom of the selected clip. -- means no video or image "
+                                   "clip is selected under the playhead: click one in the "
+                                   "timeline and put the playhead on it.")
+        self.zoom_reset = QPushButton("Reset")
+        self.zoom_reset.setFocusPolicy(Qt.NoFocus)
+        self.zoom_reset.setToolTip("Back to the whole picture, centered")
+        self.zoom_reset.setFixedHeight(24)
+        for b in (self.zoom_out, self.zoom_in):
+            b.setAutoRepeat(True)
+            b.setAutoRepeatDelay(350)
+            b.setAutoRepeatInterval(70)
+        self.zoom_out.clicked.connect(lambda: self._zoom(1.0 / 1.1))
+        self.zoom_in.clicked.connect(lambda: self._zoom(1.1))
+        self.zoom_reset.clicked.connect(self._zoom_reset)
+        lay.addWidget(zoom_lbl)
+        lay.addWidget(self.zoom_out)
+        lay.addWidget(self.zoom_label)
+        lay.addWidget(self.zoom_in)
+        lay.addWidget(self.zoom_reset)
         lay.addStretch(1)
         self._shown = None
         self._tick = 0
@@ -214,6 +248,35 @@ class TransportBar(QWidget):
             getattr(self.timeline, name)()
         except Exception as e:
             print("Transport %s failed: %s" % (name, e))
+
+    def _zoom(self, factor):
+        try:
+            from clip_view import view_controller
+            view_controller(self.timeline).zoom_by(factor)
+        except Exception as e:
+            print("Zoom failed: %s" % e)
+
+    def _zoom_reset(self):
+        try:
+            from clip_view import view_controller
+            view_controller(self.timeline).reset()
+        except Exception as e:
+            print("Zoom reset failed: %s" % e)
+
+    def _sync_zoom(self):
+        # enabled with a video / image clip selected under the playhead; shows
+        # its zoom (also while a change is on its way to the project file)
+        try:
+            from clip_view import view_controller
+            view = view_controller(self.timeline).current_view()
+        except Exception:
+            view = None
+        on = view is not None
+        # the buttons stay enabled: with nothing to act on a press says why
+        # (status bar), where a greyed button would say nothing
+        text = "%g%%" % round(view[0], 1) if on else "--"
+        if self.zoom_label.text() != text:
+            self.zoom_label.setText(text)
 
     def refresh_marks(self):
         try:
@@ -249,6 +312,7 @@ class TransportBar(QWidget):
 
     def refresh(self):
         self._sync_size()
+        self._sync_zoom()
         self._tick += 1
         if self._tick % 12 == 1:            # about once a second (also after Undo)
             self.refresh_marks()

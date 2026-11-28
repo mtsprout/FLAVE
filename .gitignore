@@ -17,5 +17,6 @@ venv/
 Thumbs.db
 build/
 dist/
+build_info.json
 upstream-reports/
 benchmarks/

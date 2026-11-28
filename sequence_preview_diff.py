@@ -124,6 +124,9 @@ class SnapshotIndex(object):
         # a text / style / position edit changes every frame of the clip.
         # Move and trim change the clip edges like any clip.
         self.text_styles = snap[29] if len(snap) > 29 else {}
+        # Pan and zoom by clip id (snap[37], clip_view.py): part of the
+        # layer's effects in desc, so a pan / zoom edit dirties that clip
+        self.views = snap[37] if len(snap) > 37 else {}
         # self.effects = [_Effect(snap[i] if len(snap) > i else [])
         #                 for i in (2, 3, 5, 7)]
         # + crop_x (snap[8]) and crop_y (snap[9]): their clip
@@ -226,6 +229,7 @@ class SnapshotIndex(object):
                 else:
                     p = e.pick(link_id, f, order)
                     fx.append(None if p is None else _bracket(p[2], f, d))
+            fx.append(self.views.get(c[0]))
             layers.append((kind, c[1], src, self.proxies.get(c[0]), conform,
                            tuple(fx)))
         return tuple(layers)

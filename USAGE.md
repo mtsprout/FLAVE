@@ -83,13 +83,14 @@ The menu bar changes with what is in front. The menus you will use most:
 | Sequence | Add New Sequence |
 | Tracks | Add a video, audio, image, caption, keyframe or text track |
 | Transitions | Fades, Cross Dissolve, Fade Length |
-| Motion | Slide, Pop, Zoom and Shake presets, Motion Options |
+| Motion | Pan and Zoom, Slide, Pop, Zoom and Shake presets, Motion Options |
 | Effects | Drop Shadow, Blur, Focus In, Focus Out, Remove Blur and Shadow |
 | Text | Add Title, Add Lower Third, Reveal Selected Text, Typing Speed |
 | Mark | In and Out points, and Render In to Out |
 | Preview | Refresh, Clear Video, Clear Audio |
 | Settings | Global Settings, Project Settings |
 | Windows | Show or hide the panels, Reset Layout |
+| Help | About FLAVE for Mac (also in the application menu): the version and build stamp |
 
 ## 3. Projects
 
@@ -99,15 +100,22 @@ keyframes and settings. Your media files stay where they are on disk.
 Each new project gets **its own folder**, the project home:
 
 ```
-My Film/              <- created for you inside the folder you pick
-  My Film.db          <- the project (its undo and cache files sit beside it)
-  render/             <- every render goes here by default
+~/Documents/FLAVE Projects/   <- made for you the first time it is needed
+  My Film/                    <- one folder per project
+    My Film.db                <- the project (its undo and cache files sit beside it)
+    render/                   <- every render goes here by default
+  Another Film/
+    ...
 ```
 
-- **New Project:** File > New Project. Choose the folder to create it in, then
-  type a name. FLAVE creates `<that folder>/<name>/` with the project and a
-  `render` folder inside.
-- **Open Project:** File > Open Project, and pick a project file.
+- **New Project:** File > New Project, then type a name. FLAVE creates
+  `~/Documents/FLAVE Projects/<name>/` with the project and a `render` folder
+  inside, and the folder `FLAVE Projects` itself if it is not there yet. To keep
+  projects somewhere else (another drive, say), set the **Projects folder** in
+  Global Settings; new projects then go there.
+- **Open Project:** File > Open Project, and pick a project file. The dialog starts
+  in the folder of the project you used last, or in the projects folder if there
+  is none. Projects you made before keep their own folders.
 - **Close Project:** File > Close Project.
 
 Undo and redo work across the project: `Ctrl+Z` and `Ctrl+Y`. The undo stack
@@ -356,6 +364,46 @@ easing (ease out, ease in, ease in and out, overshoot, or linear). Applying a
 second preset to the same clip adds to its keys. If two presets overlap, the
 newer one replaces the keys in the overlap.
 
+## 10c. Pan and zoom a clip
+
+For a shot that is too wide or off centre: zoom in and move the picture, no
+keyframes needed. It is part of the clip's picture, so **the render has it too**,
+exactly as the player shows it (it is not just a view setting).
+
+1. Put the playhead on a video or image clip. Pan and zoom changes the clip you have
+   selected there; if you have not selected one, it takes the top video or image clip
+   under the playhead and selects it, so you can see which one it is.
+2. **Pan:** grab the picture in the player and drag. The picture follows the
+   mouse and stops where an edge of the picture would show.
+3. **Zoom:** scroll over the picture (mouse wheel, or two fingers on a trackpad or
+   Magic Mouse; up zooms in). It zooms toward the pointer, so what you point at stays
+   where it is. Or use the **-** and **+** buttons next to *Zoom* under the player
+   (hold to repeat; the number shows the zoom of the selected clip). **Reset** puts
+   the clip back to the whole picture, centered. 100% is the clip as it sits in the
+   frame; 200% shows the middle half.
+4. For exact numbers: **Motion > Pan and Zoom...** (or the clip's right-click
+   menu) opens a small window with Zoom, Pan X and Pan Y, which also works on
+   several selected clips at once.
+
+The **Zoom** number under the player shows the zoom of the clip it would change, or `--` when
+there is none (the playhead is in a gap, or the sequence is playing). If you press `+`, `-` or
+Reset then, the status bar says why. Every decision is also written to
+`panzoom.log` (in `~/Library/Application Support/FLAVE for Mac/`), which helps to explain a
+case where nothing seemed to happen.
+
+Pan and zoom redraws the picture from the clip's footage (or its proxy), so that file has to be
+reachable. The proxy does not have to be finished, and the preview frames you already have are only
+a cache: they are redone from the footage as you change the framing. If the footage's drive is
+disconnected, FLAVE says so and changes nothing, instead of leaving black preview frames.
+
+Each drag, each scroll and each run of button presses is one undo step. Pan and zoom stay with
+a clip when you slice it. They add to Motion presets and keyframes: a *Zoom In*
+preset on a clip you have already zoomed starts from where you left it.
+
+A clip is zoomed from the middle of the frame, and a zoom step keeps what you are
+looking at in the middle. Pan is measured in percent of the frame (pan 10% moves the
+picture a tenth of the frame width). Panning is disabled while the clip plays.
+
 ## 10b. Effects: blur and drop shadow
 
 The **Effects** menu (and a clip's right-click > **Effects**) adds a look to the
@@ -545,12 +593,30 @@ priority, so you can keep editing.
 - Hardware HEVC pieces from different kinds of Mac may not join; FLAVE checks, and leaves
   such a Mac out with a warning. Use H.264, or High quality (CPU), to use it.
 
+## 14a. Which build is this?
+
+**Help > About FLAVE for Mac** (also under the application menu) shows the version
+(`0.2.0-alpha`) and the build stamp, for example `Build 19ef6ec+`. The same stamp sits at
+the right end of the status bar. The code is the commit the app was built from, and a `+`
+means it was built with changes that were not committed yet.
+
+The status bar stamp also tells you when you are not current, in orange:
+
+- **A newer build is installed:** you installed a new app while this one was open. The
+  running copy keeps the code it started with, so quit and reopen FLAVE.
+- **The source has changed:** the code folder this app was built from has been edited
+  since. Run `packaging/build_app.sh` and install the new app.
+
+Hover over the stamp for a sentence about it. Run from source (`python project_manager.py`),
+the stamp is read from the code folder live.
+
 ## 15. Settings
 
 **Settings > Global Settings** (applies to every project) opens as a dialog with the
 everyday options up top:
 
-- The folder new and opened projects start in
+- **Projects folder:** where File > New Project creates projects (empty means
+  `~/Documents/FLAVE Projects`)
 - Dark Mode (the theme follows it)
 - Snap to timeline grid (the default for every project; a project can override it)
 - Player controls alignment

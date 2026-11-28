@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 PY=".venv/bin/python"
 [ -x "$PY" ] || PY="python3"
 "$PY" assets/make_icon.py > /dev/null          # icon files up to date
+"$PY" -c "import build_info; build_info.write()"   # commit, time, source fingerprint -> About
 "$PY" -m PyInstaller --noconfirm --clean --distpath dist --workpath build \
       packaging/FLAVE.spec
 codesign --force --deep --sign - "dist/FLAVE for Mac.app"

@@ -134,13 +134,15 @@ None of these exist in the original.
 - Fades (in, out, in and out) and cross dissolves in one click
   (`fades.py`: Transitions menu and the clip right-click menu), with a Fade
   Length setting.
-- One folder per new project (`project_dirs.py`): File > New Project makes
-  `<chosen folder>/<Name>/` holding `<Name>.db` (with its undo, audio cache and
+- One folder per new project (`project_dirs.py`): File > New Project asks for a name
+  only and makes `<projects root>/<Name>/` holding `<Name>.db` (with its undo, audio cache and
   preview files) and a `render/` folder. Every render defaults to
   `PROJECT_HOME/render/<Name>_<Sequence>_vNN.mp4`; a relative Output path also
   lands there. Existing projects keep their folder as PROJECT_HOME and get
-  `render/` the first time they render. Media is referenced, not copied.
-  (Windows / CUDA path: unchanged.)
+  `render/` the first time they render. Media is referenced, not copied. The projects
+  root is `~/Documents/FLAVE Projects`, created on first use; Global Settings >
+  Projects folder (`projects_root`) overrides it, and Open Project starts there when no
+  project was opened before. (Windows / CUDA path: unchanged, folder browser and all.)
 - Replace footage (`relink.py`): relinks a footage item to another file,
   keeping its clips, and offers the other missing files in the same place.
 - Text animation (`text_anim.py`: Text menu and a text clip's right-click
@@ -172,6 +174,32 @@ None of these exist in the original.
   slide in / out, pop, zoom, shake on video, image and text clips, with
   easing baked into ordinary keyframes (so projects stay readable by the
   original). Length and easing are settings (`motion_seconds`, `motion_ease`).
+- Pan and zoom (`clip_view.py`, `player_pan.py`): `clips.zoom_percent`,
+  `pan_x_percent`, `pan_y_percent` (percent of the frame; NULL = none; older
+  project files get the columns on first load). They are the clip's base scale
+  (times `fit_percent`) and position offset in `sequence_player._layer_items`
+  (snapshot slot 37), so keyframes and Motion presets add on top, the preview diff
+  sees them (`sequence_preview_diff`: in the layer descriptor), a slice keeps them and
+  Undo restores them. The render takes the same snapshot and compositor, so it is
+  baked into the output. Controls: drag the picture in the player (grab), the scroll wheel / two-finger
+  scroll over it (zoom toward the pointer; macOS coasting is ignored), - / + / Reset in
+  the transport bar, and Motion > Pan and Zoom... (a dialog with numbers).
+  While the mouse is held the player composes the frame itself (`LiveCompose`; a
+  frame is about 3 ms once the decoder is warm, against ~130 ms through the preview
+  worker), then the usual refresh takes over on release. The pan is held where the
+  picture still covers the frame. With the clip's source (or proxy) unreadable all three
+  controls refuse with a message (`media_offline`): the preview worker would otherwise store
+  black frames as finished (a missing file is just skipped by the compositor).
+- Pan and zoom target: the selected video / image clips that cover the playhead; with none, the top
+  video / image clip under the playhead (`clip_under_playhead`), which `begin()` then selects so the
+  edit shows. Diagnostics: the transport buttons stay enabled and say, in the status bar, why they
+  did nothing (`ViewController.explain`: no clip under the playhead / playing); `clip_view.diag` writes each decision to `panzoom.log` in the data folder
+  (about 200 KB at most, repeats within 3 s dropped).
+- Build info (`build_info.py`): commit, branch, time, uncommitted files and a source fingerprint are
+  written into the app by `build_app.sh`. Help > About shows only the version and the build stamp
+  (`Build 19ef6ec+`); the status-bar stamp is the same and turns orange when not current. Three states: *restart* (the installed app's file differs from what this process started
+  with), *rebuild* (the source folder it was built from has changed) and *ok*. From source it
+  reads git live. (`counter.txt` is the upstream build counter and no longer shown.)
 - In and Out points (`marks.py`): I and O set them, Shift+I / Shift+O go to
   them, Option+X clears. They show on the ruler as halves of the playhead
   marker and can be dragged. The Render panel can render In to Out only
@@ -399,6 +427,11 @@ drive the viewer stalls on every seek. `footage_importer.import_footage` now cal
   hour, "done" always; "queued" means interrupted, so the next open resumes it (from the
   start: ffmpeg does not resume). Footage that clips use goes first. Half-written
   `*.part.mp4` files older than two minutes in the proxy folder are deleted.
+- **Sleep:** while a proxy job runs the app holds `caffeinate -i -s -w <its pid>` (`_keep_awake`), so
+  the Mac does not go to sleep mid-encode (a sleep stopped one 75% of the way, and the network
+  drive it read was let go). `-i` alone is not enough: it does not stop the Maintenance Sleep that
+  ends a dark wake, `-s` does (on AC power). It ends with the last job or with the app; the
+  display may still sleep.
 - **Several at once:** a planner thread decides and chooses where each job runs; up to 4
   workers encode. One job per machine and one per source drive (two reads of one slow drive
   only slow each other down), at most 2 on this Mac. A remote that fails hands its job to

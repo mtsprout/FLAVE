@@ -458,3 +458,6 @@ class PlayerPanel(QWidget):
 
     def mouseDoubleClickEvent(self, event):
         self._forward("mouseDoubleClickEvent", event)
+
+    def wheelEvent(self, event):
+        self._forward("wheelEvent", event)

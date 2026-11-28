@@ -19,7 +19,8 @@ a = Analysis(
     [os.path.join(ROOT, "project_manager.py")],
     pathex=[ROOT],
     datas=[(os.path.join(ROOT, "assets", "FLAVE.png"), "assets"),
-           (os.path.join(ROOT, "counter.txt"), ".")],
+           (os.path.join(ROOT, "counter.txt"), "."),
+           (os.path.join(ROOT, "build_info.json"), ".")],      # written by build_app.sh
     hiddenimports=[],
     excludes=["tkinter", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets",
               "PySide6.Qt3DCore", "PySide6.QtQuick", "PySide6.QtQml"],

@@ -1615,6 +1615,11 @@ def _clip_context_menu(self, clip, pos):
         scene_action = menu.addAction("Scene Detect (Slice)")
     # Clip speed, whole link stack (clip_speed.py)
     speed_action = menu.addAction("Speed...")
+    # Zoom and pan of the picture, no keyframes (clip_view.py)
+    pan_zoom_action = None
+    from clip_view import can_edit as _view_ok
+    if _view_ok(self, clip):
+        pan_zoom_action = menu.addAction("Pan and Zoom...")
     # Fades and dissolves for the selected clips (fades.py; unified window)
     fade_actions = {}
     import workspace
@@ -1696,6 +1701,10 @@ def _clip_context_menu(self, clip, pos):
     if action == speed_action:
         from clip_speed import edit_clip_speed
         edit_clip_speed(self, clip)
+        return
+    if pan_zoom_action is not None and action == pan_zoom_action:
+        from clip_view import edit_pan_zoom
+        edit_pan_zoom(self, clip)
         return
     if gain_action is not None and action == gain_action:
         from clip_gain import edit_clip_gain
